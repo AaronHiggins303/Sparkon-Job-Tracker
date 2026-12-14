@@ -2251,9 +2251,9 @@ if('serviceWorker' in navigator){
 }
 </script>
 <!-- SUPABASE LOGIN OVERLAY -->
-<div id="loginOverlay" style="display:flex; position:fixed; top:0; left:0; width:100%; height:100%; background:#0a0a0f; justify-content:center; align-items:center; z-index:9999;">
+<div id="loginOverlay" style="overflow-y:auto;display:flex; position:fixed; top:0; left:0; width:100%; height:100%; background:#0a0a0f; justify-content:center; align-items:center; z-index:9999;">
 
-  <div style="width:90%; max-width:360px; text-align:center; padding:24px 18px; border-radius:18px; background:linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02)); border:1px solid rgba(255,255,255,0.08); box-shadow:0 12px 30px rgba(0,0,0,0.25);">
+  <div style="margin:auto; width:90%; max-width:360px; text-align:center; padding:24px 18px; border-radius:18px; background:linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02)); border:1px solid rgba(255,255,255,0.08); box-shadow:0 12px 30px rgba(0,0,0,0.25);">
 
    <img src="icon-192.png" style="
   width:90px;
@@ -2299,8 +2299,8 @@ if('serviceWorker' in navigator){
 ontouchend="this.style.transform='scale(1)'; ">
   Sign In
 </button>
-<p style="margin:24px 0 6px; font-size:12px; opacity:.5;">New user?</p>
-<button onclick="window.location.href='https://buy.stripe.com/bJe4gzdJv2jW6la8GL97G02'"
+<p style="margin:24px 0 6px; font-size:12px; opacity:.5;">New user? Enter your email and choose a password above.</p>
+<button id="buyJob" disabled
   style="width:100%; margin-top:14px; padding:16px; border-radius:14px; border:none;
          font-size:16px; font-weight:800;
          background:linear-gradient(135deg, #00e676, #00c853);
@@ -2313,11 +2313,11 @@ ontouchend="this.style.transform='scale(1)'; ">
   onmouseleave="this.style.transform='scale(1)'; this.style.boxShadow='0 12px 28px rgba(0,200,83,0.45)';"
   ontouchstart="this.style.transform='scale(0.985)'; this.style.boxShadow='0 6px 16px rgba(0,200,83,0.35)';"
   ontouchend="this.style.transform='scale(1)'; this.style.boxShadow='0 12px 28px rgba(0,200,83,0.45)';">
-  Unlock Full App (€29.99)
+  Create account
 </button>
 
     <p style="font-size:12px; opacity:.7; margin-top:8px;">
-  Instant access • No subscription • Use forever
+  €29.99 once • No subscription<br>Use the same email at checkout and sign-in.
 </p>
 <button id="forgotPasswordBtn"
   style="width:100%; margin-top:10px; padding:12px; border-radius:10px; background:#222; border:1px solid #333; color:white; font-weight:600;">
@@ -2522,29 +2522,55 @@ maybeShowInstallPrompt();
 }
 
 }
-document.getElementById('loginBtn').addEventListener('click', async () => {
-
-if (forgotPasswordBtn) {
-  forgotPasswordBtn.addEventListener('click', async () => {
-    const email = document.getElementById('loginEmail').value;
-
-    if (!email) {
-      status.textContent = 'Enter your email first.';
-      return;
-    }
-
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.href
-    });
-
-    if (error) {
-      status.textContent = 'Error: ' + error.message;
-      return;
-    }
-
-    status.textContent = 'Password reset email sent.';
-  });
+const buy = document.getElementById('buyJob');
+window.addEventListener('pageshow',e=>{if(e.persisted && localStorage.getItem('sparkon_checkout_pending'))location.reload()});
+const mail = document.getElementById('loginEmail');
+const pass = document.getElementById('loginPassword');
+const pendingKey = 'sparkon_checkout_pending';
+status.setAttribute('role','status');
+if (session?.user?.email) mail.value = session.user.email;
+function offerCheckout(email) {
+  const pending = localStorage.getItem(pendingKey) === email.toLowerCase();
+  buy.textContent = pending ? 'Check payment status' : 'Continue to Stripe (€29.99)';
+  status.textContent = pending ? 'Already paid? Check again shortly. Do not pay twice.' : 'Use ' + email + ' at checkout.';
+  document.getElementById('cancelCheckout').hidden = !pending;
 }
+const cancel = document.createElement('button');
+cancel.id='cancelCheckout';
+cancel.hidden=true;
+cancel.textContent='I cancelled checkout without paying';
+cancel.style.cssText='background:none;color:white;text-decoration:underline;padding:10px';
+buy.after(cancel);
+cancel.onclick=()=>{localStorage.removeItem(pendingKey);location.reload()};
+if(session?.user?.email) offerCheckout(session.user.email);
+mail.addEventListener('input',()=>{buy.textContent='Create account';cancel.hidden=true;status.textContent=''});
+buy.disabled=false;
+buy.onclick=async()=>{
+  const email=mail.value.trim().toLowerCase();
+  if(!email || !mail.checkValidity()){status.textContent='Enter a valid email address.';return}
+  buy.disabled=true;
+  try {
+    let current=(await supabase.auth.getSession()).data.session;
+    const creating=current?.user?.email?.toLowerCase()!==email;
+    if(current?.user?.email?.toLowerCase()!==email){
+      if(pass.value.length<6){status.textContent='Choose a password with at least 6 characters.';return}
+      const result=await supabase.auth.signUp({email,password:pass.value});
+      if(result.error){status.textContent=result.error.message+' If already registered, sign in above.';return}
+      current=result.data.session;
+      if(!current){status.textContent='Check your email for a confirmation link, then sign in above. Already registered? Sign in now.';return}
+    }
+    if(current.user.email?.toLowerCase()!==email) throw Error();
+    const check=await supabase.from('user_access').select('paid').eq('id',current.user.id).maybeSingle();
+    if(check.error)throw check.error;
+    if(check.data?.paid){localStorage.setItem(activationKey,'paid');localStorage.removeItem(pendingKey);location.reload();return}
+    if(creating || buy.textContent==='Create account'){offerCheckout(email);return}
+    if(localStorage.getItem(pendingKey)===email){offerCheckout(email);return}
+    localStorage.setItem(pendingKey,email);
+    location.assign('https://buy.stripe.com/6oU9ATglM2MN6U705K8ww00?prefilled_email='+encodeURIComponent(email));
+  }catch{status.textContent='Could not check access. Please reconnect and try again.'}
+  finally{buy.disabled=false}
+};
+document.getElementById('loginBtn').addEventListener('click', async () => {
   const email = document.getElementById('loginEmail').value;
   const password = document.getElementById('loginPassword').value;
 
@@ -2565,7 +2591,7 @@ if (forgotPasswordBtn) {
     .single();
 
   if (!access || !access.paid) {
-    status.textContent = 'Paid access could not be verified. Check your connection and try again.';
+    offerCheckout(email.trim());
     document.body.style.visibility = 'visible';
     return;
   }
